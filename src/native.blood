@@ -1,0 +1,135 @@
+namespace web.native
+
+// Typed helpers for Tier 0 native HTML attributes (Popover API, Invoker Commands,
+// `<dialog closedby="...">`, and exclusive `<details name="...">` accordions).
+
+/// Validated bare DOM element ID (no leading `#`, no whitespace).
+pub struct ElementId {
+    priv raw: str,
+}
+
+pub fn ElementId.parse(id: str) -> ElementId fails { web.WebError } {
+    let t = id.trim()
+    if t.is_empty() {
+        fail web.WebError.invalid_element_id("element ID must not be empty")
+    }
+    if t.starts_with("#") {
+        fail web.WebError.invalid_element_id("element ID '$t' must not start with '#'")
+    }
+    let raw = std.bytes.of_str(t)
+    for b in raw.view_of() {
+        if b == ' ' || b == '\t' || b == '\n' || b == '\r' {
+            fail web.WebError.invalid_element_id("element ID '$t' must not contain whitespace")
+        }
+    }
+    ElementId { raw: t.clone() }
+}
+
+pub fn ElementId.as_str(e: ElementId) -> str {
+    e.raw.clone()
+}
+
+/// Native HTML `popover` attribute mode.
+@derive(Copy, Eq)
+pub enum PopoverMode {
+    Auto,
+    Manual,
+    Hint,
+}
+
+pub fn PopoverMode.as_str(m: PopoverMode) -> str {
+    match m {
+        .Auto => "auto"
+        .Manual => "manual"
+        .Hint => "hint"
+    }
+}
+
+pub fn popover_attr(mode: PopoverMode) -> str {
+    "popover=\"${mode.as_str()}\""
+}
+
+/// Native HTML `popovertargetaction` attribute value.
+@derive(Copy, Eq)
+pub enum PopoverAction {
+    Toggle,
+    Show,
+    Hide,
+}
+
+pub fn PopoverAction.as_str(a: PopoverAction) -> str {
+    match a {
+        .Toggle => "toggle"
+        .Show => "show"
+        .Hide => "hide"
+    }
+}
+
+/// Emit `popovertarget="<id>" popovertargetaction="<action>"` from a validated `ElementId`.
+pub fn popover_target_attrs(target: ElementId, action: PopoverAction) -> str {
+    "popovertarget=\"${web.safe.esc_attr_val(target.as_str())}\" popovertargetaction=\"${action.as_str()}\""
+}
+
+/// Standard Invoker Commands (`commandfor` / `command`).
+@derive(Copy, Eq)
+pub enum InvokerCommand {
+    ShowModal,
+    Close,
+    TogglePopover,
+    ShowPopover,
+    HidePopover,
+}
+
+pub fn InvokerCommand.as_str(cmd: InvokerCommand) -> str {
+    match cmd {
+        .ShowModal => "show-modal"
+        .Close => "close"
+        .TogglePopover => "toggle-popover"
+        .ShowPopover => "show-popover"
+        .HidePopover => "hide-popover"
+    }
+}
+
+/// Emit `commandfor="<id>" command="<cmd>"` from a validated `ElementId`.
+pub fn command_attrs(target: ElementId, cmd: InvokerCommand) -> str {
+    "commandfor=\"${web.safe.esc_attr_val(target.as_str())}\" command=\"${cmd.as_str()}\""
+}
+
+/// Native `<dialog closedby="...">` dismissal policy.
+@derive(Copy, Eq)
+pub enum DialogClosedBy {
+    Any,
+    CloseRequest,
+    None,
+}
+
+pub fn DialogClosedBy.as_str(m: DialogClosedBy) -> str {
+    match m {
+        .Any => "any"
+        .CloseRequest => "closerequest"
+        .None => "none"
+    }
+}
+
+pub fn dialog_closedby_attr(mode: DialogClosedBy) -> str {
+    "closedby=\"${mode.as_str()}\""
+}
+
+priv fn is_group_char(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
+}
+
+/// Emit `name="<group>"` for mutually exclusive `<details name="...">` accordions.
+pub fn details_group_attr(group: str) -> str fails { web.WebError } {
+    let trimmed = group.trim()
+    if trimmed.is_empty() {
+        fail web.WebError.invalid_attribute("details_group_attr requires a non-empty group name")
+    }
+    let bytes_buf = std.bytes.of_str(trimmed)
+    for b in bytes_buf.view_of() {
+        if !is_group_char(b) {
+            fail web.WebError.invalid_attribute("details_group_attr '$trimmed' must contain only [A-Za-z0-9_-]")
+        }
+    }
+    "name=\"$trimmed\""
+}

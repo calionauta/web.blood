@@ -1,0 +1,167 @@
+namespace web.tests
+
+test "safe html escaping, script json, attr validation, and Secret" {
+    assert web.safe.esc_html("plain text") == "plain text"
+    assert web.safe.esc_html("<a href=\"x\">'é' & ok</a>") == "&lt;a href=&quot;x&quot;&gt;&#39;é&#39; &amp; ok&lt;/a&gt;"
+    assert web.safe.esc_attr_val("plain") == "plain"
+    assert web.safe.esc_attr_val("a\"b<c>&é") == "a&quot;b&lt;c&gt;&amp;é"
+
+    let sjson = web.safe.escape_script_json("{\"a\":\"</script>&\u{2028}\u{2029}\"}")
+    assert sjson.contains("\\u003C/script\\u003E\\u0026\\u2028\\u2029")
+    assert !sjson.contains("</script>")
+    assert web.safe.escape_script_json("{\"ok\":1}") == "{\"ok\":1}"
+
+    assert web.safe.is_safe_attr_name("href")
+    assert web.safe.is_safe_attr_name("data-on:click")
+    assert web.safe.is_safe_attr_name("xlink:href")
+    assert !web.safe.is_safe_attr_name("")
+    assert !web.safe.is_safe_attr_name("onclick")
+    assert !web.safe.is_safe_attr_name("ONLOAD")
+    assert !web.safe.is_safe_attr_name("srcdoc")
+    assert !web.safe.is_safe_attr_name("bad attr")
+    assert web.safe.is_url_attr("href")
+    assert web.safe.is_url_attr("FORMACTION")
+    assert !web.safe.is_url_attr("class")
+
+    let empty_html = web.safe.SafeHtml.empty()
+    assert empty_html.as_str() == ""
+    let joined = web.safe.SafeHtml.join([
+        web.safe.SafeHtml.raw_trusted("<b>"),
+        web.safe.SafeHtml.escaped("<x>"),
+        web.safe.SafeHtml.raw_trusted("</b>"),
+    ])
+    assert joined.as_str() == "<b>&lt;x&gt;</b>"
+    assert joined.into_str() == "<b>&lt;x&gt;</b>"
+
+    let sec = web.safe.Secret.new("sk-test-secret")
+    assert sec.expose() == "sk-test-secret"
+    assert sec.into_inner() == "sk-test-secret"
+}
+
+test "safe url validation and SafeUrl constructors" {
+    assert web.safe.is_safe_url("")
+    assert web.safe.is_safe_url("/vault?tab=people")
+    assert web.safe.is_safe_url("./local.html")
+    assert web.safe.is_safe_url("../up")
+    assert web.safe.is_safe_url("#section")
+    assert web.safe.is_safe_url("?page=2")
+    assert web.safe.is_safe_url("https://example.com/")
+    assert web.safe.is_safe_url("http://example.com/")
+    assert web.safe.is_safe_url("mailto:hi@example.com")
+    assert web.safe.is_safe_url("tel:+5511999990000")
+
+    assert !web.safe.is_safe_url("javascript:alert(1)")
+    assert !web.safe.is_safe_url("JaVa\tScRiPt:alert(1)")
+    assert !web.safe.is_safe_url("vbscript:msgbox(1)")
+    assert !web.safe.is_safe_url("data:text/html,<script>alert(1)</script>")
+    assert !web.safe.is_safe_url("//evil.com/phish")
+    assert !web.safe.is_safe_url("/\\evil.com/phish")
+    assert !web.safe.is_safe_url("\\\\evil.com/phish")
+    assert !web.safe.is_safe_url("\\/evil.com/phish")
+    assert !web.safe.is_safe_url("/bad\nurl")
+
+    assert web.safe.is_safe_data_image_url("data:image/png;base64,AA==")
+    assert web.safe.is_safe_data_image_url("data:image/svg+xml,<svg/>")
+    assert !web.safe.is_safe_data_image_url("data:image/png-evil,abc")
+    assert !web.safe.is_safe_data_image_url("data:text/html,<p>x</p>")
+
+    assert web.safe.is_local_path("/")
+    assert web.safe.is_local_path("/vault?tab=people")
+    assert !web.safe.is_local_path("")
+    assert !web.safe.is_local_path("//evil.com")
+    assert !web.safe.is_local_path("/\\evil.com")
+    assert !web.safe.is_local_path("https://evil.com")
+    assert !web.safe.is_local_path("/with space")
+
+    let parsed = web.safe.SafeUrl.parse(" /settings ")?
+    assert parsed.as_str() == "/settings"
+    let bad_url: Option<web.safe.SafeUrl> = try { web.safe.SafeUrl.parse("javascript:void(0)")? }
+    assert bad_url is .None
+    let bad_local: Option<web.safe.SafeUrl> = try { web.safe.SafeUrl.local("https://external.example")? }
+    assert bad_local is .None
+    assert web.safe.SafeUrl.or_fallback("javascript:x", "/safe").as_str() == "/safe"
+    assert web.safe.SafeUrl.or_fallback("javascript:x", "data:text/html,x").as_str() == "#"
+
+    let err_fmt = web.WebError.unsafe_url("bad").format()
+    assert err_fmt.starts_with("[ERROR] UNSAFE_URL:")
+}
+
+test "tier 0 native html helpers and ElementId" {
+    let mid = web.native.ElementId.parse("sessionsModal")?
+    assert mid.as_str() == "sessionsModal"
+    let bad_empty: Option<web.native.ElementId> = try { web.native.ElementId.parse("   ")? }
+    assert bad_empty is .None
+    let bad_hash: Option<web.native.ElementId> = try { web.native.ElementId.parse("#modal")? }
+    assert bad_hash is .None
+    let bad_ws: Option<web.native.ElementId> = try { web.native.ElementId.parse("a b")? }
+    assert bad_ws is .None
+
+    assert web.native.popover_attr(.Auto) == "popover=\"auto\""
+    assert web.native.popover_attr(.Manual) == "popover=\"manual\""
+    assert web.native.popover_attr(.Hint) == "popover=\"hint\""
+    assert web.native.popover_target_attrs(mid, .Toggle) == "popovertarget=\"sessionsModal\" popovertargetaction=\"toggle\""
+    assert web.native.command_attrs(mid, .ShowModal) == "commandfor=\"sessionsModal\" command=\"show-modal\""
+    assert web.native.command_attrs(mid, .Close) == "commandfor=\"sessionsModal\" command=\"close\""
+    assert web.native.dialog_closedby_attr(.Any) == "closedby=\"any\""
+    assert web.native.dialog_closedby_attr(.CloseRequest) == "closedby=\"closerequest\""
+    assert web.native.dialog_closedby_attr(.None) == "closedby=\"none\""
+    assert web.native.details_group_attr("backstage-advanced")? == "name=\"backstage-advanced\""
+    let bad_grp: Option<str> = try { web.native.details_group_attr("bad group!")? }
+    assert bad_grp is .None
+}
+
+test "blake3 asset manifest fingerprinting resolution etag and rewriters" {
+    let m = web.assets.AssetManifest.new()
+    let fp_css = m.register_str("/assets/styles.css", "body{color:#fff}")
+    let fp_font = m.register_str("/assets/fonts/fraunces-latin.woff2", "font-bytes")
+    assert m.len() == 2u64
+    assert fp_css.starts_with("/assets/styles.") && fp_css.ends_with(".css")
+    assert fp_font.starts_with("/assets/fonts/fraunces-latin.") && fp_font.ends_with(".woff2")
+    assert m.url("/assets/styles.css") == fp_css
+    assert m.url("/assets/missing.css") == "/assets/missing.css"
+
+    // Re-registering updates the entry in place
+    let fp_css2 = m.register_str("/assets/styles.css", "body{color:#000}")
+    assert m.len() == 2u64
+    assert fp_css2 != fp_css
+    let m_copy = m.clone_manifest()
+    assert m_copy.len() == 2u64
+
+    // Versioned names that are not 12-char lower hex must not be misread as hashes
+    assert web.assets.parse_fingerprinted_path("/assets/lib.v1.0.5.js") is .None
+    assert web.assets.parse_fingerprinted_path("/assets/styles.0123456789AB.css") is .None
+    assert web.assets.parse_fingerprinted_path("/assets/../styles.0123456789ab.css") is .None
+
+    let .Some(res_fp) = m.resolve(fp_css2) else { assert false; return }
+    assert res_fp.is_immutable
+    assert res_fp.logical_path == "/assets/styles.css"
+    assert res_fp.etag == web.assets.etag_for_str("body{color:#000}")
+    assert m.resolve("/assets/styles.000000000000.css") is .None
+    let .Some(res_canon) = m.resolve("/assets/styles.css") else { assert false; return }
+    assert !res_canon.is_immutable
+    assert res_canon.etag == res_fp.etag
+
+    // ETag matching: exact, weak W/, comma list, and wildcard
+    assert web.assets.matches_etag(.Some(res_fp.etag.clone()), res_fp.etag)
+    assert web.assets.matches_etag(.Some("W/${res_fp.etag}"), res_fp.etag)
+    assert web.assets.matches_etag(.Some("\"other\", ${res_fp.etag}"), res_fp.etag)
+    assert web.assets.matches_etag(.Some("*"), res_fp.etag)
+    assert !web.assets.matches_etag(.Some("\"different\""), res_fp.etag)
+    assert !web.assets.matches_etag(.None, res_fp.etag)
+    assert web.assets.immutable_headers("text/css", res_fp.etag).len() == 3
+
+    // HTML & CSS rewriters replace exact refs only
+    let html = "<link rel=\"stylesheet\" href=\"/assets/styles.css\"><a href=\"/assets/styles.css.bak\">x</a><script src=\"/assets/styles.css\"></script>"
+    let rw = m.rewrite_html_refs(html)
+    assert rw.contains("href=\"$fp_css2\"")
+    assert rw.contains("src=\"$fp_css2\"")
+    assert rw.contains("href=\"/assets/styles.css.bak\"")
+
+    let css = "@font-face{src:url('/assets/fonts/fraunces-latin.woff2')}.a{background:url(\"/assets/styles.css\")}.b{background:url(/assets/styles.css)}.c{background:url('/assets/other.png')}"
+    let css_rw = m.rewrite_css_urls(css)
+    assert css_rw.contains("url('$fp_font')")
+    assert css_rw.contains("url(\"$fp_css2\")")
+    assert css_rw.contains("url($fp_css2)")
+    assert css_rw.contains("url('/assets/other.png')")
+    assert web.assets.blake3_short_str("abc").len() == 12
+}

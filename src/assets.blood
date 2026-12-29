@@ -1,0 +1,318 @@
+namespace web.assets
+
+// Pure BLAKE3 asset fingerprinting, ETag matching, and immutable header helpers.
+// Zero dependencies, zero capabilities (`std.hash.blake3` is pure stdlib).
+
+pub const CACHE_CONTROL_IMMUTABLE: str = "public, max-age=31536000, immutable"
+
+priv fn hex_digit(v: u8) -> u8 {
+    if v < 10u8 { '0' + v } else { 'a' + (v - 10u8) }
+}
+
+priv fn is_lower_hex(b: u8) -> bool {
+    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')
+}
+
+priv fn hex_prefix(digest: [u8], take_bytes: u64) -> str {
+    let count = if take_bytes < digest.len() { take_bytes } else { digest.len() }
+    let out = std.text.Builder.new()
+    let i: u64 = 0
+    while i < count {
+        let b = digest[i]
+        out.push_byte(hex_digit(b >> 4))
+        out.push_byte(hex_digit(b & 0x0fu8))
+        i += 1
+    }
+    out.finish()
+}
+
+/// 12-char lowercase hex BLAKE3 digest prefix (48 bits) for content-hashed asset URLs.
+pub fn blake3_short(bytes: [u8]) -> str {
+    hex_prefix(std.hash.blake3(bytes), 6u64)
+}
+
+/// 12-char lowercase hex BLAKE3 digest prefix for a UTF-8 string asset.
+pub fn blake3_short_str(s: str) -> str {
+    let raw = std.bytes.of_str(s)
+    blake3_short(raw.view_of())
+}
+
+/// Quoted strong HTTP ETag built from the first 8 bytes (16 hex chars) of BLAKE3.
+pub fn etag_for(bytes: [u8]) -> str {
+    let h = hex_prefix(std.hash.blake3(bytes), 8u64)
+    "\"$h\""
+}
+
+/// Quoted strong HTTP ETag for a UTF-8 string asset.
+pub fn etag_for_str(s: str) -> str {
+    let raw = std.bytes.of_str(s)
+    etag_for(raw.view_of())
+}
+
+priv fn normalize_etag_token(raw: str) -> str {
+    let s = raw.trim()
+    if s.starts_with("W/") || s.starts_with("w/") {
+        s = s[2..s.len()].trim()
+    }
+    if s.len() >= 2 && s.starts_with("\"") && s.ends_with("\"") {
+        s = s[1..(s.len() - 1)].clone()
+    }
+    s
+}
+
+/// Match an `If-None-Match` header (`*`, comma list, optional `W/`, quoted or unquoted) against `etag`.
+pub fn matches_etag(if_none_match: Option<str>, etag: str) -> bool {
+    let .Some(hdr) = if_none_match else { return false }
+    let trimmed = hdr.trim()
+    if trimmed.is_empty() { return false }
+    let target = normalize_etag_token(etag)
+    if target.is_empty() { return false }
+    for part in trimmed.split(",") {
+        let p = part.trim()
+        if p == "*" { return true }
+        if normalize_etag_token(p) == target { return true }
+    }
+    false
+}
+
+priv fn last_slash_idx(s: str) -> Option<u64> {
+    let raw = std.bytes.of_str(s)
+    let bytes = raw.view_of()
+    let i = bytes.len()
+    while i > 0 {
+        i -= 1
+        if bytes[i] == '/' { return .Some(i) }
+    }
+    .None
+}
+
+priv fn last_dot_idx(s: str) -> Option<u64> {
+    let raw = std.bytes.of_str(s)
+    let bytes = raw.view_of()
+    let i = bytes.len()
+    while i > 0 {
+        i -= 1
+        if bytes[i] == '.' { return .Some(i) }
+    }
+    .None
+}
+
+/// Insert `.<hash12>` before the final extension in the last path segment.
+/// Example: `"/assets/styles.css"` -> `"/assets/styles.a1b2c3d4e5f6.css"`.
+pub fn fingerprint_path(logical_path: str, hash12: str) -> str {
+    let (dir, name) = match last_slash_idx(logical_path) {
+        .Some(idx) => (logical_path[0..(idx + 1)].clone(), logical_path[(idx + 1)..logical_path.len()].clone())
+        .None => ("", logical_path.clone())
+    }
+    match last_dot_idx(name) {
+        .Some(dot) if dot > 0 => {
+            let stem = name[0..dot].clone()
+            let ext = name[dot..name.len()].clone()
+            "$dir$stem.$hash12$ext"
+        }
+        _ => "$dir$name.$hash12"
+    }
+}
+
+priv fn is_safe_asset_path(req_path: str) -> bool {
+    if req_path.is_empty() || req_path.contains("..") { return false }
+    let raw = std.bytes.of_str(req_path)
+    for b in raw.view_of() {
+        if b == '\\' || b < 32u8 || b == 127u8 { return false }
+    }
+    true
+}
+
+priv fn is_12_lower_hex(s: str) -> bool {
+    if s.len() != 12u64 { return false }
+    let raw = std.bytes.of_str(s)
+    for b in raw.view_of() {
+        if !is_lower_hex(b) { return false }
+    }
+    true
+}
+
+/// Parse `<dir>/<stem>.<12hex>.<ext>` into `(logical_path, hash12)`.
+/// Rejects path traversal, backslashes, control chars, and non-12-char or uppercase hashes.
+pub fn parse_fingerprinted_path(req_path: str) -> Option<(str, str)> {
+    if !is_safe_asset_path(req_path) { return .None }
+    let (dir, name) = match last_slash_idx(req_path) {
+        .Some(idx) => (req_path[0..(idx + 1)].clone(), req_path[(idx + 1)..req_path.len()].clone())
+        .None => ("", req_path.clone())
+    }
+    let .Some(ext_dot) = last_dot_idx(name) else { return .None }
+    if ext_dot == 0 || ext_dot + 1 >= name.len() { return .None }
+    let before_ext = name[0..ext_dot].clone()
+    let ext = name[ext_dot..name.len()].clone()
+    let .Some(hash_dot) = last_dot_idx(before_ext) else { return .None }
+    if hash_dot == 0 { return .None }
+    let stem = before_ext[0..hash_dot].clone()
+    let hash = before_ext[(hash_dot + 1)..before_ext.len()].clone()
+    if !is_12_lower_hex(hash) { return .None }
+    .Some(("$dir$stem$ext", hash))
+}
+
+/// Registered static asset entry with logical URL, fingerprinted URL, hash, and ETag.
+pub struct AssetEntry {
+    pub logical_path: str,
+    pub fingerprinted_path: str,
+    pub hash: str,
+    pub etag: str,
+}
+
+/// Resolution result for an incoming static asset path.
+pub struct AssetResolution {
+    pub logical_path: str,
+    pub hash: str,
+    pub etag: str,
+    pub is_immutable: bool,
+}
+
+/// Immutable-friendly manifest mapping logical asset paths to BLAKE3 fingerprinted URLs.
+pub struct AssetManifest {
+    priv entries: Vec<AssetEntry>,
+}
+
+pub fn AssetManifest.new() -> AssetManifest {
+    AssetManifest { entries: [] }
+}
+
+pub fn AssetManifest.len(m: AssetManifest) -> u64 {
+    m.entries.len()
+}
+
+pub fn AssetManifest.entries(m: AssetManifest) -> Vec<AssetEntry> {
+    let out: Vec<AssetEntry> = []
+    for e in m.entries {
+        out.push(AssetEntry {
+            logical_path: e.logical_path.clone(),
+            fingerprinted_path: e.fingerprinted_path.clone(),
+            hash: e.hash.clone(),
+            etag: e.etag.clone(),
+        })
+    }
+    out
+}
+
+pub fn AssetManifest.clone_manifest(m: AssetManifest) -> AssetManifest {
+    AssetManifest { entries: m.entries() }
+}
+
+/// Register (or replace) an asset from raw bytes and return its fingerprinted path.
+/// Hashes `bytes` once for both the 12-char URL digest and the 16-char ETag.
+pub fn AssetManifest.register_bytes(mut m: AssetManifest, logical_path: str, bytes: [u8]) -> str {
+    let digest = std.hash.blake3(bytes)
+    let hash = hex_prefix(digest, 6u64)
+    let etag_hex = hex_prefix(digest, 8u64)
+    let etag = "\"$etag_hex\""
+    let fp = fingerprint_path(logical_path, hash)
+    let i: u64 = 0
+    while i < m.entries.len() {
+        if m.entries[i].logical_path == logical_path {
+            m.entries[i] = AssetEntry {
+                logical_path: logical_path.clone(),
+                fingerprinted_path: fp.clone(),
+                hash,
+                etag,
+            }
+            return fp
+        }
+        i += 1
+    }
+    m.entries.push(AssetEntry {
+        logical_path: logical_path.clone(),
+        fingerprinted_path: fp.clone(),
+        hash,
+        etag,
+    })
+    fp
+}
+
+/// Register (or replace) a UTF-8 string asset and return its fingerprinted path.
+pub fn AssetManifest.register_str(mut m: AssetManifest, logical_path: str, content: str) -> str {
+    let raw = std.bytes.of_str(content)
+    m.register_bytes(logical_path, raw.view_of())
+}
+
+/// Return the fingerprinted URL for `logical_path`, or `logical_path` unchanged if unregistered.
+pub fn AssetManifest.url(m: AssetManifest, logical_path: str) -> str {
+    for e in m.entries {
+        if e.logical_path == logical_path {
+            return e.fingerprinted_path.clone()
+        }
+    }
+    logical_path.clone()
+}
+
+/// Resolve an incoming request path.
+/// Valid fingerprinted URLs yield `is_immutable: true`; tampered hashes yield `.None` (404);
+/// registered canonical paths yield `is_immutable: false`.
+pub fn AssetManifest.resolve(m: AssetManifest, req_path: str) -> Option<AssetResolution> {
+    if parse_fingerprinted_path(req_path) is .Some((canon, hash)) {
+        for e in m.entries {
+            if e.logical_path == canon {
+                if e.hash == hash {
+                    return .Some(AssetResolution {
+                        logical_path: e.logical_path.clone(),
+                        hash: e.hash.clone(),
+                        etag: e.etag.clone(),
+                        is_immutable: true,
+                    })
+                }
+                return .None
+            }
+        }
+        return .None
+    }
+    for e in m.entries {
+        if e.logical_path == req_path {
+            return .Some(AssetResolution {
+                logical_path: e.logical_path.clone(),
+                hash: e.hash.clone(),
+                etag: e.etag.clone(),
+                is_immutable: false,
+            })
+        }
+    }
+    .None
+}
+
+/// Rewrite exact double-quoted `href="<logical>"` and `src="<logical>"` attributes in HTML.
+pub fn AssetManifest.rewrite_html_refs(m: AssetManifest, html: str) -> str {
+    let out = html.clone()
+    for e in m.entries {
+        let href_old = "href=\"${e.logical_path}\""
+        if out.contains(href_old) {
+            out = out.replace(href_old, "href=\"${e.fingerprinted_path}\"")
+        }
+        let src_old = "src=\"${e.logical_path}\""
+        if out.contains(src_old) {
+            out = out.replace(src_old, "src=\"${e.fingerprinted_path}\"")
+        }
+    }
+    out
+}
+
+/// Rewrite exact CSS `url('<logical>')`, `url("<logical>")`, and `url(<logical>)` references.
+pub fn AssetManifest.rewrite_css_urls(m: AssetManifest, css: str) -> str {
+    let out = css.clone()
+    for e in m.entries {
+        if !out.contains(e.logical_path) { continue }
+        let sq = "url('${e.logical_path}')"
+        if out.contains(sq) { out = out.replace(sq, "url('${e.fingerprinted_path}')") }
+        let dq = "url(\"${e.logical_path}\")"
+        if out.contains(dq) { out = out.replace(dq, "url(\"${e.fingerprinted_path}\")") }
+        let uq = "url(${e.logical_path})"
+        if out.contains(uq) { out = out.replace(uq, "url(${e.fingerprinted_path})") }
+    }
+    out
+}
+
+/// Standard immutable caching headers for content-hashed static assets.
+pub fn immutable_headers(content_type: str, etag: str) -> Vec<(str, str)> {
+    [
+        ("Content-Type", content_type.clone()),
+        ("Cache-Control", CACHE_CONTROL_IMMUTABLE),
+        ("ETag", etag.clone()),
+    ]
+}

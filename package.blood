@@ -1,0 +1,7 @@
+Package {
+    name: "web"
+    version: "0.1.0"
+    caps: []
+    deps: []
+    unloaded: ["src/bench.blood"]
+}

@@ -1,0 +1,4 @@
+entry = ["web.*"]
+
+[complexity]
+max = 25
