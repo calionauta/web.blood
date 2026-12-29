@@ -1,11 +1,5 @@
 namespace web.tests
 
-test "Secret wrapper hides value from Show/Json while exposing via API" {
-    let sec = web.Secret.new("sk-test-secret")
-    assert sec.expose() == "sk-test-secret"
-    assert sec.into_inner() == "sk-test-secret"
-}
-
 test "blake3 asset manifest fingerprinting resolution etag and rewriters" {
     let m = web.assets.AssetManifest.new()
     let fp_css = m.register_str("/assets/styles.css", "body{color:#fff}")

@@ -1,13 +1,16 @@
 # web.blood
 
-Zero-dependency, pure-Blood (`deps: []`, `caps: []`) helpers filling only what Blood `0.0.26`'s official packages do not provide: in-memory **BLAKE3 asset fingerprinting & ETag matching** (`web.assets`) and an opaque **`web.Secret<T>`** wrapper.
+Zero-dependency, pure-Blood (`deps: []`, `caps: []`) helper filling the one web-asset gap not yet shipped by Blood `0.0.26`: in-memory **BLAKE3 asset fingerprinting, HTML/CSS asset rewriters, and standalone `If-None-Match` ETag matching** (`web.assets`).
 
-For HTML escaping, safe URLs (`html.Url.parse` / `html.Url.parse_local`), sealed `html.Html` values, entity decoding, and context-aware templates (`html.strict"..."?`), use Blood's official **`html`** package (`source: .Blood`, `caps: []`). For native HTML5 attributes (`closedby="any"`, `popover="auto"`, `commandfor="..."`), write plain HTML directly.
+Use Blood's built-in packages for everything else:
+- **HTML escaping, safe URLs, sealed `html.Html`, entities, and templates** (`html.escape_text`, `html.Url.parse_local`, `html.strict"..."?`) → Blood's official `html` package (`source: .Blood`, `caps: []`).
+- **Redacted secrets & tokens** → `std.Redacted<T>` (or `std.crypto.Secret<T>` for heap-isolated, zeroized key material).
+- **Native HTML5 attributes** (`closedby="any"`, `popover="auto"`, `commandfor="..."`) → plain HTML.
 
 ## Installation
 
 ```sh
-blood pkg add github:calionauta/web.blood@v0.2.0 --name web
+blood pkg add github:calionauta/web.blood@v0.3.0 --name web
 blood pkg lock
 ```
 
@@ -16,30 +19,22 @@ Or in `package.blood`:
 ```blood
 Dep {
     name: "web"
-    source: .Git { url: "https://github.com/calionauta/web.blood.git", tag: "v0.2.0" }
+    source: .Git { url: "https://github.com/calionauta/web.blood.git", tag: "v0.3.0" }
     caps: []
 }
 ```
 
-## Modules
-
-### `web.assets` — in-memory BLAKE3 asset fingerprinting & ETag matching
+## Module: `web.assets`
 
 - `blake3_short`, `blake3_short_str`, `etag_for`, `etag_for_str`, `matches_etag` (`*`, comma lists, `W/`).
 - `fingerprint_path`, `parse_fingerprinted_path`, `immutable_headers`, `CACHE_CONTROL_IMMUTABLE`.
 - `AssetManifest` — `new`, `len`, `entries`, `clone_manifest`, `register_bytes` (single BLAKE3 pass), `register_str`, `url`, `resolve` (valid hash → `is_immutable: true`; tampered hash → `.None`; canonical path → `is_immutable: false`), `rewrite_html_refs`, `rewrite_css_urls`.
-
-### `web.Secret<T>` — opaque secret wrapper
-
-- `Secret.new`, `Secret.expose`, `Secret.into_inner` — intentionally omits `Show` and `std.Json` so credentials cannot leak into logs or JSON responses.
 
 ## Quickstart (with Blood's official `html` package)
 
 ```blood
 let manifest = web.assets.AssetManifest.new()
 let css_url = manifest.register_str("/assets/app.css", "body { margin: 0; }")
-let token = web.Secret.new("sk-example")
-let _ = token.expose()
 
 let link_url = html.Url.parse_local("/settings")?
 let out = std.text.Builder.new()
@@ -48,6 +43,12 @@ out.push_str("<a href=\"${html.escape_attr(link_url.into_str())}\">${html.escape
 out.push_str("<dialog id=\"settings\" closedby=\"any\"></dialog>")
 let page = out.finish()
 ```
+
+## Scope & Sunset Policy
+
+`web.blood` is an intentional bridge package. It will be **archived** once `anomalyco/blood` (`pkg/http`, `pkg/html`, or a dedicated `pkg/assets`/`pkg/web` package) ships equivalent in-memory content-hashed asset manifest/fingerprinting, HTML/CSS asset URL rewriting, and standalone ETag matching.
+
+A monthly GitHub Action (`.github/workflows/upstream-sunset-check.yml`) monitors `anomalyco/blood`'s latest release `api-sigs.tar.gz` and opens an issue if potential upstream replacements appear.
 
 ## Checks
 

@@ -1,0 +1,78 @@
+name: upstream-sunset-check
+
+on:
+  schedule:
+    - cron: "0 12 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check-upstream-blood:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check anomalyco/blood latest release for web.assets equivalents
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG="$(gh api repos/anomalyco/blood/releases/latest --jq '.tag_name')"
+          echo "Checking anomalyco/blood ${TAG}..."
+
+          TMP="$(mktemp -d)"
+          trap 'rm -rf "$TMP"' EXIT
+
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/${TAG}/api-sigs.tar.gz" \
+            | tar -xzf - -C "$TMP"
+
+          PKG_SIG="${TMP}/pkg.sig"
+          test -f "$PKG_SIG"
+
+          NEW_PKGS="$(grep -oE '^(fn|struct|enum|const|trait) [a-z_]+\.' "$PKG_SIG" \
+            | awk '{print $2}' | tr -d '.' | sort -u \
+            | grep -E '^(assets|web|static)$' || true)"
+
+          API_MATCHES="$(grep -E '^(fn|struct|enum|const) (http|html)\.' "$PKG_SIG" \
+            | grep -iE 'manifest|fingerprint|rewrite_.*(html|css|url|asset)|matches_etag|parse_etag|etag_match|cache_control_immutable|immutable_headers|asset' || true)"
+
+          if [ -z "$NEW_PKGS" ] && [ -z "$API_MATCHES" ]; then
+            echo "ok: Blood ${TAG} has no upstream replacement for web.assets yet"
+            exit 0
+          fi
+
+          TITLE="Upstream Blood sunset check: ${TAG}"
+          EXISTING="$(gh issue list --repo "$REPO" --state open --search "$TITLE in:title" --json title --jq '.[].title' || true)"
+          if echo "$EXISTING" | grep -Fxq "$TITLE"; then
+            echo "Issue already open for ${TAG}; skipping duplicate."
+            exit 0
+          fi
+
+          BODY_FILE="${TMP}/issue.md"
+          {
+            echo "Automated monthly check found potential upstream replacements for \`web.assets\` in \`anomalyco/blood\` **${TAG}**."
+            echo ""
+            if [ -n "$NEW_PKGS" ]; then
+              echo "### New candidate package(s)"
+              echo '```text'
+              echo "$NEW_PKGS"
+              echo '```'
+              echo ""
+            fi
+            if [ -n "$API_MATCHES" ]; then
+              echo "### Matching \`http\` / \`html\` signatures"
+              echo '```text'
+              echo "$API_MATCHES"
+              echo '```'
+              echo ""
+            fi
+            echo "### Sunset evaluation checklist"
+            echo "- [ ] Does upstream cover in-memory content-hashed asset manifest / fingerprinting?"
+            echo "- [ ] Does upstream cover HTML/CSS asset URL rewriting (or equivalent)?"
+            echo "- [ ] Does upstream cover standalone \`If-None-Match\` ETag matching?"
+            echo "- [ ] If yes, migrate downstream repos and archive \`calionauta/web.blood\`."
+          } > "$BODY_FILE"
+
+          gh issue create --repo "$REPO" --title "$TITLE" --body-file "$BODY_FILE"
