@@ -44,7 +44,7 @@ let _ = token.expose()
 let link_url = html.Url.parse_local("/settings")?
 let out = std.text.Builder.new()
 out.push_str("<link rel=\"stylesheet\" href=\"$css_url\">")
-out.push_str("<a href=\"${html.escape_attr(link_url.as_str())}\">${html.escape_text("Settings")}</a>")
+out.push_str("<a href=\"${html.escape_attr(link_url.into_str())}\">${html.escape_text("Settings")}</a>")
 out.push_str("<dialog id=\"settings\" closedby=\"any\"></dialog>")
 let page = out.finish()
 ```
