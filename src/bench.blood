@@ -3,30 +3,35 @@ namespace web.bench
 const SAMPLE_HTML: str = "<link rel=\"stylesheet\" href=\"/assets/styles.css\"><script src=\"/assets/app.js\"></script><div class=\"card\">Hello world</div>"
 const SAMPLE_CSS: str = "@font-face{src:url('/assets/fonts/body.woff2')}.hero{background:url(\"/assets/styles.css\")}.alt{background:url(/assets/app.js)}"
 
-pub fn bench_esc_html(mut b: std.perf.Bencher) -> u64 {
+pub fn bench_blake3_short_str(mut b: std.perf.Bencher) -> u64 {
     let acc: u64 = 0
     while b.step() {
-        let s = web.safe.esc_html("Normal narrative label without markup")
-        acc = acc.wrapping_add(std.text.len(s))
+        let h = web.assets.blake3_short_str(SAMPLE_HTML)
+        acc = acc.wrapping_add(std.text.len(h))
     }
     acc
 }
 
-pub fn bench_is_safe_url(mut b: std.perf.Bencher) -> u64 {
+pub fn bench_matches_etag(mut b: std.perf.Bencher) -> u64 {
     let acc: u64 = 0
+    let target = "\"0123456789abcdef\""
     while b.step() {
-        if web.safe.is_safe_url("https://example.com/vault?tab=people") {
+        if web.assets.matches_etag(.Some("W/\"aaa\", \"0123456789abcdef\""), target) {
             acc = acc.wrapping_add(1)
         }
     }
     acc
 }
 
-pub fn bench_blake3_short_str(mut b: std.perf.Bencher) -> u64 {
+pub fn bench_manifest_resolve(mut b: std.perf.Bencher) -> u64 {
+    let m = web.assets.AssetManifest.new()
+    let fp = m.register_str("/assets/styles.css", "body{color:#fff}")
+    let _ = m.register_str("/assets/app.js", "console.log(1)")
     let acc: u64 = 0
     while b.step() {
-        let h = web.assets.blake3_short_str(SAMPLE_HTML)
-        acc = acc.wrapping_add(std.text.len(h))
+        if m.resolve(fp) is .Some(res) {
+            acc = acc.wrapping_add(std.text.len(res.etag))
+        }
     }
     acc
 }
