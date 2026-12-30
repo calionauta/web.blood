@@ -55,3 +55,22 @@ test "blake3 asset manifest fingerprinting resolution etag and rewriters" {
     assert css_rw.contains("url('/assets/other.png')")
     assert web.assets.blake3_short_str("abc").len() == 12
 }
+
+test "dotfile segments are rejected matching http.DotfilePolicy.Forbid" {
+    let m = web.assets.AssetManifest.new()
+    let fp_min = m.register_str("/assets/styles.min.css", "body{}")
+    let _ = m.register_str("/assets/lib.v1.0.5.js", "export const v=1;")
+    let _ = m.register_str("/.env", "SECRET=1")
+    let _ = m.register_str("/assets/.git/config", "[core]")
+    let fp_hidden = m.register_str("/assets/.secret.css", "hidden")
+
+    assert web.assets.parse_fingerprinted_path("/.env.0123456789ab.txt") is .None
+    assert web.assets.parse_fingerprinted_path("/assets/.secret.0123456789ab.css") is .None
+    assert web.assets.parse_fingerprinted_path("/assets/.git/config.0123456789ab.ini") is .None
+    assert m.resolve("/.env") is .None
+    assert m.resolve("/assets/.git/config") is .None
+    assert m.resolve(fp_hidden) is .None
+    assert m.resolve("/assets/.secret.css") is .None
+    assert m.resolve(fp_min) is .Some(r) && r.is_immutable
+    assert m.resolve("/assets/lib.v1.0.5.js") is .Some(r) && !r.is_immutable
+}
