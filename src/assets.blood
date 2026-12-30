@@ -106,6 +106,9 @@ priv fn is_safe_asset_path(req_path: str) -> bool {
     for b in raw.view_of() {
         if b == '\\' || b < 32u8 || b == 127u8 { return false }
     }
+    for seg in req_path.split("/") {
+        if !seg.is_empty() && seg.starts_with(".") { return false }
+    }
     true
 }
 
@@ -234,6 +237,7 @@ pub fn AssetManifest.url(m: AssetManifest, logical_path: str) -> str {
 /// Valid fingerprinted URLs yield `is_immutable: true`; tampered hashes yield `.None` (404);
 /// registered canonical paths yield `is_immutable: false`.
 pub fn AssetManifest.resolve(m: AssetManifest, req_path: str) -> Option<AssetResolution> {
+    if !is_safe_asset_path(req_path) { return .None }
     if parse_fingerprinted_path(req_path) is .Some((canon, hash)) {
         for e in m.entries {
             if e.logical_path == canon {
