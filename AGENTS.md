@@ -12,6 +12,8 @@ This is a zero-dependency, pure-Blood package (`deps: []`, `caps: []`) providing
 - Keep `src/bench.blood` in `unloaded` so dependents do not compile benchmark code.
 - Keep all code, identifiers, filenames, comments, and docs in **English**.
 - Update `README.md` when public APIs change.
+- **Scope & stdlib first:** Check `blood guide packages`, `std.sig`, and `pkg.sig` before writing helpers — never duplicate official Blood primitives (`html`, `std.Redacted`, `std.enc`, `std.url`, `std.bytes` SIMD), and keep test-only or optional tooling in separate `pkg/*` workspace members (`test_deps`).
+- **Orthogonal, immediate-mode APIs:** Keep one primary verb per operation — let Blood carry the semantics (`mut buf`, defaulted `options = ...` with struct labels, `Vec.push`, `linear` frame tokens) instead of adding single-field wrappers, preset variants, or intermediate trees/buffers that force double passes.
 
 ## Upstream Sunset Check (Run on Every Toolchain Bump)
 

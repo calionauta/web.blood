@@ -1,6 +1,6 @@
 # web.blood
 
-Zero-dependency, pure-Blood (`deps: []`, `caps: []`) helper filling the one web-asset gap not yet shipped by Blood `0.0.26`: in-memory **BLAKE3 asset fingerprinting, HTML/CSS asset rewriters, and standalone `If-None-Match` ETag matching** (`web.assets`).
+Zero-dependency, pure-Blood (`deps: []`, `caps: []`) helper filling the one web-asset gap not yet shipped by Blood `0.0.28`: in-memory **BLAKE3 asset fingerprinting, HTML/CSS asset rewriters, and standalone `If-None-Match` ETag matching** (`web.assets`).
 
 Use Blood's built-in packages for everything else:
 - **HTML escaping, safe URLs, sealed `html.Html`, entities, and templates** (`html.escape_text`, `html.Url.parse_local`, `html.strict"..."?`) → Blood's official `html` package (`source: .Blood`, `caps: []`).
@@ -10,7 +10,7 @@ Use Blood's built-in packages for everything else:
 ## Installation
 
 ```sh
-blood pkg add github:calionauta/web.blood@v0.3.0 --name web
+blood pkg add github:calionauta/web.blood@v0.3.1 --name web
 blood pkg lock
 ```
 
@@ -19,7 +19,7 @@ Or in `package.blood`:
 ```blood
 Dep {
     name: "web"
-    source: .Git { url: "https://github.com/calionauta/web.blood.git", tag: "v0.3.0" }
+    source: .Git { url: "https://github.com/calionauta/web.blood.git", tag: "v0.3.1" }
     caps: []
 }
 ```
